@@ -1,0 +1,19 @@
+Real-time Text Updates:
+
+Live Search: As the user types in the search bar, posts are dynamically filtered without needing to reload the page. This is an example of real-time text updates because the content (posts) changes instantly as the search query changes.
+
+Like Button Updates: When a user clicks the "Like" button, the like count updates in real-time without requiring the page to reload. The button text updates to reflect the current state (liked or not liked), which is a real-time content update.
+
+Dynamic Content Loading:
+
+Search Results: The search functionality fetches and displays results dynamically from the server (via search.php) as the user types. The search results are loaded and updated without reloading the page. This is a typical example of dynamic content loading.
+
+Posts Display: Posts are dynamically loaded when the page is rendered, and the like count is dynamically retrieved and updated when the page is first loaded, which is a form of dynamic content loading.
+
+Interactive Form Elements:
+
+Post Submission Form: The form for submitting posts allows users to input content, which is then submitted to the server using a POST request (post.php). This form is interactive in the sense that it lets users submit data, and the page is updated after submission (the new post appears in the feed).
+
+Login and Register Forms: These forms allow for interaction with the backend through AJAX, where the login/register process doesn't require a page reload. Instead, the user gets immediate feedback (success or failure) without leaving the page.
+
+Like Button: This button is interactive, updating dynamically based on the user’s interaction (liking or unliking a post).

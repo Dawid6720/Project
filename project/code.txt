@@ -1,0 +1,675 @@
+index.php
+<?php
+session_start();
+require 'db.php';
+
+// Check if the user is logged in
+$isLoggedIn = isset($_SESSION['user_id']);
+
+// Fetch all posts
+$stmt = $pdo->prepare("
+    SELECT posts.id, posts.content, posts.created_at, users.username,
+           (SELECT COUNT(*) FROM likes WHERE likes.post_id = posts.id) as like_count,
+           (SELECT COUNT(*) FROM likes WHERE likes.post_id = posts.id AND likes.user_id = ?) as user_liked
+    FROM posts
+    JOIN users ON posts.user_id = users.id
+    ORDER BY posts.created_at DESC
+");
+
+if ($isLoggedIn) {
+    $stmt->execute([$_SESSION['user_id']]);
+} else {
+    $stmt->execute([null]); // For signed-out users, pass null to check likes
+}
+
+$posts = $stmt->fetchAll();
+?>
+
+<!DOCTYPE html>
+<html>
+<head>
+    <title>My Blog Dashboard</title>
+    <link rel="stylesheet" href="style.css">
+    <script defer src="js/app.js"></script>
+</head>
+<body>
+    <header>
+        <h2>My Blog Dashboard</h2>
+        <div class="auth-buttons">
+            <?php if (!isset($_SESSION['user_id'])): ?>
+                <button id="loginBtn">Login</button>
+            <?php else: ?>
+                <a href="logout.php">Logout</a>
+            <?php endif; ?>
+        </div>
+    </header>
+
+    <!-- Post Form (Only visible to logged-in users) -->
+    <?php if ($isLoggedIn): ?>
+        <form action="post.php" method="POST" id="postForm">
+            <textarea name="content" placeholder="What's on your mind?" required></textarea><br>
+            <button type="submit">Post</button>
+        </form>
+    <?php endif; ?>
+
+    <!-- Live Search -->
+    <input type="text" id="search" placeholder="Search posts...">
+    <div id="searchResults"></div>
+
+    <!-- Posts List -->
+    <h3>Recent Posts</h3>
+    <div id="posts">
+        <?php foreach ($posts as $post): ?>
+            <div class="post" data-id="<?= $post['id'] ?>">
+                <p><strong><?= htmlspecialchars($post['username']) ?>:</strong> <?= htmlspecialchars($post['content']) ?></p>
+                <small><?= $post['created_at'] ?></small><br>
+                <?php if ($isLoggedIn): ?>
+                    <button class="likeBtn"><?= $post['user_liked'] ? 'Liked' : 'Like' ?> (<?= $post['like_count'] ?>)</button>
+                <?php else: ?>
+                    <button class="likeBtn" disabled>Like (<?= $post['like_count'] ?>)</button>
+                <?php endif; ?>
+            </div>
+        <?php endforeach; ?>
+    </div>
+
+    <!-- Login Modal -->
+    <div id="loginModal" class="modal">
+    <div class="modal-content">
+        <span id="closeModal" class="close">&times;</span>
+        <h2>Login</h2>
+        <form id="loginForm">
+        <input type="text" id="username" name="username" placeholder="Username" required>
+        <input type="password" id="password" name="password" placeholder="Password" required>
+        <button type="submit">Log In</button>
+        </form>
+        <p id="loginError" class="error"></p>
+        <p>Don't have an account? <a href="#" id="showRegister">Register</a></p>
+    </div>
+    </div>
+
+    <!-- Register Modal -->
+    <div id="registerModal" class="modal">
+    <div class="modal-content">
+        <span id="closeRegisterModal" class="close">&times;</span>
+        <h2>Register</h2>
+        <form id="registerForm">
+        <input type="text" id="registerUsername" name="username" placeholder="Username" required>
+        <input type="password" id="registerPassword" name="password" placeholder="Password" required>
+        <button type="submit">Register</button>
+        </form>
+        <p id="registerError" class="error"></p>
+    </div>
+    </div>
+
+
+</body>
+</html>
+
+
+app.js
+document.addEventListener("DOMContentLoaded", () => {
+    // Like button logic
+    document.querySelectorAll(".likeBtn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const postEl = btn.closest(".post");
+            const postId = postEl.dataset.id;
+
+            fetch("like.php", {
+                method: "POST",
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: "post_id=" + postId
+            })
+            .then(res => res.json())
+            .then(data => {
+                btn.textContent = (data.liked ? "Liked" : "Like") + ` (${data.like_count})`;
+            });
+        });
+    });
+
+    document.getElementById('search').addEventListener('input', function() {
+        const searchText = this.value.toLowerCase();
+        const posts = document.querySelectorAll('.post');
+        
+        posts.forEach(post => {
+            const content = post.querySelector('p').textContent.toLowerCase();
+            if (content.includes(searchText)) {
+                post.style.display = ''; // Show post
+            } else {
+                post.style.display = 'none'; // Hide post
+            }
+        });
+    });
+
+    // Live search
+    const searchInput = document.getElementById("search");
+    const resultsDiv = document.getElementById("searchResults");
+    searchInput.addEventListener("input", () => {
+        const query = searchInput.value;
+        if (query.length < 2) {
+            resultsDiv.innerHTML = "";
+            return;
+        }
+
+        fetch("search.php?q=" + encodeURIComponent(query))
+            .then(res => res.json())
+            .then(posts => {
+                resultsDiv.innerHTML = posts.map(p => `
+                    <div>
+                        <strong>${p.username}:</strong> ${p.content}
+                    </div>
+                `).join('');
+            });
+    });
+
+    // Modal functionality
+    const loginBtn = document.getElementById("loginBtn");
+    const modal = document.getElementById("loginModal");
+    const closeBtn = document.querySelector(".close");
+
+    // Open login modal when login button is clicked
+    document.getElementById('loginBtn').addEventListener('click', function () {
+        document.getElementById('loginModal').style.display = 'block';
+    });
+
+    // Close the login modal when the "X" is clicked
+    document.getElementById('closeModal').addEventListener('click', function () {
+        document.getElementById('loginModal').style.display = 'none';
+    });
+
+    // Close the modal if clicked outside of the modal content
+    window.onclick = function(event) {
+        if (event.target === document.getElementById('loginModal')) {
+            document.getElementById('loginModal').style.display = 'none';
+        }
+    }
+    // AJAX Login Form Submission
+    const loginForm = document.getElementById('loginForm');
+    if (loginForm) {
+        loginForm.addEventListener('submit', function (event) {
+            event.preventDefault(); // 🔒 Prevent page reload
+
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+
+            fetch('login.php', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded'
+                },
+                body: `username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.success) {
+                    window.location.href = "index.php"; // ✅ redirect to home
+                } else {
+                    document.getElementById('loginError').textContent = data.message;
+                }
+            })
+            .catch(error => {
+                console.error("Login failed:", error);
+            });
+        });
+    }
+    // Register modal elements
+    const registerModal = document.getElementById("registerModal");
+    const openRegisterLink = document.getElementById("openRegister");
+    const closeRegisterBtn = document.getElementById("closeRegisterModal");
+
+    // Show registration modal when clicking "Register"
+    document.getElementById('showRegister').addEventListener('click', function (e) {
+        e.preventDefault();
+        document.getElementById('loginModal').style.display = 'none';
+        document.getElementById('registerModal').style.display = 'block';
+    });
+
+    // Close register modal
+    document.getElementById('closeRegisterModal').addEventListener('click', function () {
+        document.getElementById('registerModal').style.display = 'none';
+    });
+
+    // Optional: Close modal when clicking outside
+    window.addEventListener('click', function (e) {
+        const loginModal = document.getElementById('loginModal');
+        const registerModal = document.getElementById('registerModal');
+
+        if (e.target === loginModal) loginModal.style.display = 'none';
+        if (e.target === registerModal) registerModal.style.display = 'none';
+    });
+    
+    // Handle registration form submit
+    const registerForm = document.getElementById("registerForm");
+
+    if (registerForm) {
+        registerForm.addEventListener("submit", function (e) {
+            e.preventDefault();
+
+            const username = document.getElementById("registerUsername").value.trim();
+            const password = document.getElementById("registerPassword").value.trim();
+
+            fetch("register.php", {
+                method: "POST",
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: `username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.success) {
+                    // Optionally auto-close the modal or redirect
+                    alert("Registration successful! You can now log in.");
+                    document.getElementById("registerModal").style.display = "none";
+                    document.getElementById("loginModal").style.display = "block";
+                } else {
+                    document.getElementById("registerError").textContent = data.message || "Registration failed.";
+                }
+            })
+            .catch(() => {
+                document.getElementById("registerError").textContent = "Something went wrong.";
+            });
+        });
+    }
+});
+
+like.php
+<?php
+session_start();
+require 'db.php';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SESSION['user_id'])) {
+    $post_id = $_POST['post_id'];
+    $user_id = $_SESSION['user_id'];
+
+    // Check if already liked
+    $stmt = $pdo->prepare("SELECT * FROM likes WHERE user_id = ? AND post_id = ?");
+    $stmt->execute([$user_id, $post_id]);
+
+    if ($stmt->rowCount() > 0) {
+        // Unlike
+        $pdo->prepare("DELETE FROM likes WHERE user_id = ? AND post_id = ?")
+            ->execute([$user_id, $post_id]);
+        $liked = false;
+    } else {
+        // Like
+        $pdo->prepare("INSERT INTO likes (user_id, post_id) VALUES (?, ?)")
+            ->execute([$user_id, $post_id]);
+        $liked = true;
+    }
+
+    // Count total likes
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM likes WHERE post_id = ?");
+    $stmt->execute([$post_id]);
+    $like_count = $stmt->fetchColumn();
+
+    echo json_encode(['liked' => $liked, 'like_count' => $like_count]);
+}
+
+login.php
+<?php
+session_start();
+require 'db.php';
+
+header('Content-Type: application/json'); // 👈 make sure response is JSON
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $username = $_POST['username'] ?? '';
+    $password = $_POST['password'] ?? '';
+
+    $stmt = $pdo->prepare("SELECT * FROM users WHERE username = ?");
+    $stmt->execute([$username]);
+    $user = $stmt->fetch();
+
+    if ($user && password_verify($password, $user['password'])) {
+        $_SESSION['user_id'] = $user['id'];
+        $_SESSION['username'] = $user['username'];
+        echo json_encode(['success' => true]);
+    } else {
+        echo json_encode(['success' => false, 'message' => 'Invalid username or password.']);
+    }
+}
+?>
+
+logout.php
+<?php
+session_start();
+
+// Destroy the session to log the user out
+session_unset();
+session_destroy();
+
+// Redirect to the homepage
+header("Location: index.php");
+exit;
+?>
+
+post.php
+<?php
+session_start();
+require 'db.php';
+
+if (!isset($_SESSION['user_id'])) {
+    header("Location: login.php");
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $content = trim($_POST['content']);
+    if ($content !== "") {
+        $stmt = $pdo->prepare("INSERT INTO posts (user_id, content) VALUES (?, ?)");
+        $stmt->execute([$_SESSION['user_id'], $content]);
+    }
+    header("Location: index.php");
+    exit;
+}
+?>
+
+
+register.php
+<?php
+session_start();
+require 'db.php';
+
+header('Content-Type: application/json');
+
+$username = trim($_POST['username'] ?? '');
+$password = trim($_POST['password'] ?? '');
+
+if (!$username || !$password) {
+    echo json_encode(['success' => false, 'message' => 'Username and password required.']);
+    exit;
+}
+
+try {
+    // Check if user already exists
+    $stmt = $pdo->prepare("SELECT id FROM users WHERE username = ?");
+    $stmt->execute([$username]);
+    if ($stmt->fetch()) {
+        echo json_encode(['success' => false, 'message' => 'Username already taken.']);
+        exit;
+    }
+
+    // Create user
+    $hashed = password_hash($password, PASSWORD_DEFAULT);
+    $stmt = $pdo->prepare("INSERT INTO users (username, password) VALUES (?, ?)");
+    $stmt->execute([$username, $hashed]);
+
+    echo json_encode(['success' => true]);
+} catch (Exception $e) {
+    echo json_encode(['success' => false, 'message' => 'Error creating user.']);
+}
+
+search.php
+<?php
+session_start();
+require 'db.php';
+
+$q = isset($_GET['q']) ? trim($_GET['q']) : '';
+$results = [];
+
+if ($q !== '') {
+    $stmt = $pdo->prepare("
+        SELECT posts.content, users.username
+        FROM posts
+        JOIN users ON posts.user_id = users.id
+        WHERE posts.content LIKE ?
+        ORDER BY posts.created_at DESC
+        LIMIT 10
+    ");
+    $stmt->execute(['%' . $q . '%']);
+    $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+header('Content-Type: application/json');
+echo json_encode($results);
+
+
+style.css
+/* General Layout */
+body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    margin: 0;
+    padding: 0;
+    background-color: #f4f7fc;
+    color: #333;
+}
+
+header {
+    background-color: #4CAF50;
+    color: white;
+    padding: 15px 30px;
+    text-align: center;
+    position: relative;
+}
+
+header h2 {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 600;
+}
+
+header a, header button {
+    color: white;
+    text-decoration: none;
+    background-color: #333;
+    padding: 10px 20px;
+    border: none;
+    border-radius: 5px;
+    font-size: 16px;
+    cursor: pointer;
+    transition: background-color 0.3s ease;
+    margin-left: 20px;
+}
+
+header a:hover, header button:hover {
+    background-color: #45a049;
+}
+
+/* Header layout for login/logout */
+header .auth-buttons {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    right: 20px;
+    display: flex;
+    gap: 10px;
+}
+
+/* Main Content Styling */
+main {
+    padding: 30px;
+    max-width: 1200px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 30px;
+}
+
+/* Post Form Styling */
+textarea {
+    width: 100%;
+    height: 100px;
+    padding: 12px;
+    border-radius: 8px;
+    border: 1px solid #ddd;
+    font-size: 16px;
+    resize: vertical;
+    margin-bottom: 15px;
+    box-sizing: border-box;
+}
+
+button {
+    background-color: #4CAF50;
+    color: white;
+    padding: 12px 20px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 16px;
+    transition: background-color 0.3s ease;
+}
+
+button:hover {
+    background-color: #45a049;
+}
+
+/* Posts List */
+#posts {
+    margin-top: 30px;
+}
+
+.post {
+    background-color: white;
+    margin: 15px 0;
+    padding: 20px;
+    border-radius: 12px;
+    box-shadow: 0 6px 12px rgba(0, 0, 0, 0.1);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.post p {
+    font-size: 16px;
+    line-height: 1.6;
+}
+
+.post small {
+    color: #888;
+}
+
+button.likeBtn {
+    background-color: #ccc;
+    color: #333;
+    padding: 10px 18px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 14px;
+    transition: background-color 0.3s ease;
+    margin-top: 10px;
+}
+
+button.likeBtn:disabled {
+    background-color: #ddd;
+    cursor: not-allowed;
+}
+
+button.likeBtn:hover:not(:disabled) {
+    background-color: #f1f1f1;
+}
+
+/* Live Search */
+#search {
+    width: 100%;
+    padding: 12px;
+    margin-top: 20px;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    font-size: 16px;
+    box-sizing: border-box;
+}
+
+/* Modal Base Style */
+.modal {
+    display: none; /* Hidden by default */
+    position: fixed;
+    z-index: 999;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+    background-color: rgba(0, 0, 0, 0.4);
+    padding-top: 60px;
+}
+
+.modal-content {
+    background-color: white;
+    margin: auto;
+    padding: 30px;
+    border: 1px solid #888;
+    width: 90%;
+    max-width: 400px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+    border-radius: 12px;
+    position: relative;
+}
+
+.modal-content input[type="text"],
+.modal-content input[type="password"] {
+    width: 100%;
+    padding: 12px;
+    margin: 10px 0;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    font-size: 16px;
+}
+
+.modal-content button {
+    width: 100%;
+    padding: 12px;
+    background-color: #4CAF50;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 16px;
+    transition: background-color 0.3s ease;
+}
+
+.modal-content button:hover {
+    background-color: #45a049;
+}
+
+.modal-content .close {
+    color: #aaa;
+    font-size: 28px;
+    font-weight: bold;
+    position: absolute;
+    top: 10px;
+    right: 20px;
+    cursor: pointer;
+}
+
+.modal-content .close:hover,
+.modal-content .close:focus {
+    color: black;
+    text-decoration: none;
+}
+
+.modal-footer {
+    margin-top: 15px;
+    text-align: center;
+    font-size: 14px;
+}
+
+.modal-footer a {
+    color: #4CAF50;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.modal-footer a:hover {
+    text-decoration: underline;
+}
+
+
+db.php
+<?php
+$host = 'localhost';
+$db   = 'vanilla_blog';
+$user = 'root';
+$pass = '';
+$charset = 'utf8mb4';
+
+$dsn = "mysql:host=$host;dbname=$db;charset=$charset";
+$options = [
+  PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+  PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+  PDO::ATTR_EMULATE_PREPARES   => false,
+];
+
+try {
+  $pdo = new PDO($dsn, $user, $pass, $options);
+} catch (\PDOException $e) {
+  throw new \PDOException($e->getMessage(), (int)$e->getCode());
+}
